@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="UPN Student Success 360 - Plataforma de inteligencia y retención estudiantil">
+  <title>UPN Student Success 360</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+  <div class="app-loader" id="appLoader" aria-label="Cargando aplicación">
+    <div class="loader-brand">
+      <div class="brand-mark brand-mark--large" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <strong>UPN</strong>
+      <p>Student Success 360</p>
+      <div class="loader-bar"><span></span></div>
+    </div>
+  </div>
+
+  <div class="public-portal" id="publicPortal" hidden>
+    <header class="public-header">
+      <button class="public-brand" data-public-route="welcome" aria-label="Ir al inicio">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="brand-copy"><strong>UPN</strong><small>Student Success 360</small></div>
+      </button>
+      <div class="public-header-actions">
+        <button class="icon-button" id="publicThemeToggle" aria-label="Cambiar tema">☾</button>
+        <button class="secondary-button" data-public-route="admin-login">Acceso administrativo</button>
+      </div>
+    </header>
+    <main class="public-content" id="publicContent"></main>
+  </div>
+
+  <div class="app-shell" id="adminApp" hidden>
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <div class="brand-copy">
+          <strong>UPN</strong>
+          <small>Student Success 360</small>
+        </div>
+        <button class="icon-button sidebar-close" id="sidebarClose" aria-label="Cerrar menú">×</button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Navegación principal">
+        <p class="nav-label">Acceso</p>
+        <button class="nav-item" data-public-route="welcome">
+          <span class="nav-icon">⌂</span><span>Inicio</span>
+        </button>
+        <p class="nav-label">Inteligencia</p>
+        <button class="nav-item active" data-module="dashboard">
+          <span class="nav-icon">⌂</span><span>Dashboard ejecutivo</span>
+        </button>
+        <button class="nav-item" data-module="students">
+          <span class="nav-icon">◉</span><span>Estudiantes</span>
+        </button>
+        <button class="nav-item" data-module="profile">
+          <span class="nav-icon">◎</span><span>Perfil 360°</span>
+        </button>
+        <button class="nav-item" data-module="health">
+          <span class="nav-icon">↗</span><span>Health Score</span>
+        </button>
+        <button class="nav-item" data-module="risk">
+          <span class="nav-icon">△</span><span>Riesgo de deserción</span>
+        </button>
+        <button class="nav-item" data-module="alerts">
+          <span class="nav-icon">!</span><span>Centro de alertas</span>
+          <span class="nav-badge" id="sidebarAlertBadge">0</span>
+        </button>
+
+        <p class="nav-label">Estrategia</p>
+        <button class="nav-item" data-module="insights">
+          <span class="nav-icon">✦</span><span>Insights automáticos</span>
+        </button>
+        <button class="nav-item" data-module="segments">
+          <span class="nav-icon">◇</span><span>Segmentación</span>
+        </button>
+        <button class="nav-item" data-module="empathy">
+          <span class="nav-icon">♡</span><span>Mapa de empatía</span>
+        </button>
+        <button class="nav-item" data-module="journey">
+          <span class="nav-icon">⌁</span><span>Journey</span>
+        </button>
+        <button class="nav-item" data-module="import">
+          <span class="nav-icon">⇅</span><span>Importar / Exportar</span>
+        </button>
+        <button class="nav-item" data-module="formshare">
+          <span class="nav-icon">▦</span><span>Formulario / QR</span>
+          <span class="new-badge">NUEVO</span>
+        </button>
+        <button class="nav-item" data-module="simulator">
+          <span class="nav-icon">◫</span><span>Simulador</span>
+          <span class="new-badge">NUEVO</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-dot"></div>
+        <div>
+          <strong>Sistema operativo</strong>
+          <small>Datos guardados localmente</small>
+        </div>
+      </div>
+    </aside>
+
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <section class="workspace">
+      <header class="topbar">
+        <div class="topbar-title">
+          <button class="icon-button menu-button" id="menuButton" aria-label="Abrir menú">☰</button>
+          <div>
+            <p id="moduleEyebrow">Vista general</p>
+            <h1 id="moduleTitle">Dashboard ejecutivo</h1>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div class="date-chip" id="currentDate"></div>
+          <button class="icon-button" id="themeToggle" data-tooltip="Cambiar tema" aria-label="Cambiar tema">☾</button>
+          <button class="icon-button notification-button" id="notificationButton" data-tooltip="Alertas pendientes"
+            aria-label="Ver alertas">
+            ♢
+            <span id="headerAlertBadge">0</span>
+          </button>
+          <button class="primary-button compact-button" id="quickAddButton">
+            <span>＋</span> Agregar estudiante
+          </button>
+        </div>
+      </header>
+
+      <main class="main-content" id="mainContent" tabindex="-1"></main>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="studentModal" aria-hidden="true">
+    <section class="modal modal--large" role="dialog" aria-modal="true" aria-labelledby="studentModalTitle">
+      <header class="modal-header">
+        <div>
+          <span class="eyebrow">Gestión estudiantil</span>
+          <h2 id="studentModalTitle">Agregar estudiante</h2>
+        </div>
+        <button class="icon-button modal-close" data-close-modal="studentModal" aria-label="Cerrar">×</button>
+      </header>
+      <form id="studentForm">
+        <input type="hidden" id="studentId" name="id">
+        <div class="form-grid">
+          <label class="field">
+            <span>Código *</span>
+            <input id="studentCode" name="code" required maxlength="20" placeholder="Ej. N00123456">
+          </label>
+          <label class="field">
+            <span>Nombre *</span>
+            <input id="studentName" name="name" required placeholder="Nombre">
+          </label>
+          <label class="field">
+            <span>Apellidos *</span>
+            <input id="studentLastName" name="lastName" required placeholder="Apellidos">
+          </label>
+          <label class="field">
+            <span>Carrera *</span>
+            <input id="studentCareer" name="career" required list="careerOptions" placeholder="Carrera profesional">
+          </label>
+          <label class="field">
+            <span>Ciclo *</span>
+            <select id="studentCycle" name="cycle" required>
+              <option value="">Seleccionar</option>
+              <option>I</option>
+              <option>II</option>
+              <option>III</option>
+              <option>IV</option>
+              <option>V</option>
+              <option>VI</option>
+              <option>VII</option>
+              <option>VIII</option>
+              <option>IX</option>
+              <option>X</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Modalidad *</span>
+            <select id="studentModality" name="modality" required>
+              <option value="">Seleccionar</option>
+              <option>Presencial</option>
+              <option>Semipresencial</option>
+              <option>Virtual</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Situación laboral</span>
+            <select id="studentWork" name="work">
+              <option>No trabaja</option>
+              <option>Tiempo parcial</option>
+              <option>Tiempo completo</option>
+              <option>Emprendimiento propio</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Satisfacción (1-10) *</span>
+            <input id="studentSatisfaction" name="satisfaction" type="number" min="1" max="10" required value="7">
+          </label>
+          <label class="field">
+            <span>Participación *</span>
+            <select id="studentParticipation" name="participation" required>
+              <option>Alta</option>
+              <option selected>Media</option>
+              <option>Baja</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Necesidad principal</span>
+            <input id="studentNeed" name="need" placeholder="Ej. Flexibilidad horaria">
+          </label>
+          <label class="field">
+            <span>Dolor principal</span>
+            <input id="studentPain" name="pain" placeholder="Ej. Carga académica">
+          </label>
+          <label class="field">
+            <span>Canal preferido</span>
+            <select id="studentChannel" name="channel">
+              <option>WhatsApp</option>
+              <option>Correo</option>
+              <option>Teléfono</option>
+              <option>Campus virtual</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Correo</span>
+            <input id="studentEmail" name="email" type="email" placeholder="estudiante@upn.pe">
+          </label>
+          <label class="field">
+            <span>Teléfono</span>
+            <input id="studentPhone" name="phone" type="tel" placeholder="+51 999 999 999">
+          </label>
+          <label class="field field--full">
+            <span>Comentarios</span>
+            <textarea id="studentComments" name="comments" rows="3"
+              placeholder="Observaciones relevantes sobre la experiencia del estudiante"></textarea>
+          </label>
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="secondary-button" data-close-modal="studentModal">Cancelar</button>
+          <button type="submit" class="primary-button">Guardar estudiante</button>
+        </footer>
+      </form>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="detailModal" aria-hidden="true">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+      <header class="modal-header">
+        <div>
+          <span class="eyebrow" id="detailModalEyebrow">Detalle</span>
+          <h2 id="detailModalTitle">Información</h2>
+        </div>
+        <button class="icon-button modal-close" data-close-modal="detailModal" aria-label="Cerrar">×</button>
+      </header>
+      <div class="modal-body" id="detailModalBody"></div>
+      <footer class="modal-footer" id="detailModalFooter">
+        <button type="button" class="primary-button" data-close-modal="detailModal">Entendido</button>
+      </footer>
+    </section>
+  </div>
+
+  <datalist id="careerOptions">
+    <option value="Ingeniería de Sistemas">
+    <option value="Ingeniería Industrial">
+    <option value="Administración">
+    <option value="Psicología">
+    <option value="Derecho">
+    <option value="Contabilidad y Finanzas">
+    <option value="Arquitectura">
+    <option value="Comunicacisones">
+  </datalist>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>
