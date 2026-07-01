@@ -231,7 +231,9 @@
         apikey: SUPABASE_PUBLISHABLE_KEY,
         Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
         "Content-Type": "application/json",
-        ...options.headers
+        ...options.headers,
+        "Accept-Profile": "public",
+        "Content-Profile": "public"
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body)
     });
@@ -3203,3 +3205,5 @@
 
   init();
 })();
+
+
