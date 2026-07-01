@@ -2206,7 +2206,7 @@ input[type="range"] {
   color: var(--gold);
 }
 
-.welcome-copy > p {
+.welcome-copy>p {
   max-width: 650px;
   margin: 22px 0 30px;
   color: var(--muted);
@@ -2256,7 +2256,7 @@ input[type="range"] {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 24px;
-  background: linear-gradient(145deg, rgba(255,255,255,0.04), transparent), var(--panel);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.04), transparent), var(--panel);
   box-shadow: var(--shadow);
 }
 
@@ -2537,7 +2537,7 @@ input[type="range"] {
   font-size: 19px;
 }
 
-.login-card > p {
+.login-card>p {
   margin: 0 0 20px;
   color: var(--muted);
   font-size: 9px;
@@ -2588,8 +2588,8 @@ input[type="range"] {
   font-size: 14px;
 }
 
-.share-card > p,
-.qr-card > p {
+.share-card>p,
+.qr-card>p {
   margin: 0 0 18px;
   color: var(--muted);
   font-size: 9px;
@@ -2683,6 +2683,7 @@ input[type="range"] {
 }
 
 @media (max-width: 900px) {
+
   .welcome-layout,
   .admin-login-layout,
   .share-layout {

@@ -1,8 +1,10 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "upn-success-360-data-v1";
-  const THEME_KEY = "upn-success-360-theme";
+  const SUPABASE_URL = "https://cjffdfvxknwtvphatbod.supabase.co";
+  const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_0Npu7VdDf_UoghB2_SDmiQ_nXG6FH-a";
+  const APP_PREFERENCES_ID = "default";
+  const ALERT_TYPES = ["satisfaction", "participation", "health", "risk", "comments"];
   const COLORS = {
     gold: "#fbbc35",
     magenta: "#ef40da",
@@ -76,7 +78,10 @@
     importPreview: null,
     publicSuccessStudent: null,
     simulator: { pension: 0, tutoring: 0, scholarships: 0, campaign: "Ninguna", psychological: "No" },
-    charts: {}
+    theme: "dark",
+    charts: {},
+    isSyncing: false,
+    syncError: null
   };
 
   const elements = {
@@ -94,14 +99,14 @@
     adminApp: document.getElementById("adminApp")
   };
 
-  function init() {
-    loadState();
-    applyTheme(localStorage.getItem(THEME_KEY) || "dark");
+  async function init() {
     setCurrentDate();
     bindGlobalEvents();
-    recalculateAll();
+    applyTheme(state.theme);
+    await syncStateFromSupabase();
+    applyTheme(state.theme);
     updateAlertBadges();
-    applyRoute();
+    await applyRoute();
     window.setTimeout(() => document.getElementById("appLoader").classList.add("hidden"), 1500);
   }
 
@@ -146,35 +151,364 @@
     elements.publicContent.addEventListener("click", handlePublicClick);
     elements.publicContent.addEventListener("submit", handlePublicSubmit);
     window.addEventListener("hashchange", applyRoute);
-    window.addEventListener("storage", (event) => {
-      if (event.key !== STORAGE_KEY) return;
-      loadState();
-      updateAlertBadges();
-      if (!elements.adminApp.hidden) renderCurrentModule(false);
+    window.addEventListener("focus", () => syncStateFromSupabase({ renderAdmin: true, silent: true }));
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) syncStateFromSupabase({ renderAdmin: true, silent: true });
     });
   }
 
-  function loadState() {
+  async function loadState() {
+    const [students, alertStatus, scenarios, preferences] = await Promise.all([
+      fetchStudents(),
+      fetchAlertStatus(),
+      fetchScenarios(),
+      fetchAppPreferences()
+    ]);
+
+    state.students = students.map(normalizeStudent);
+    state.alertStatus = alertStatus;
+    state.scenarios = scenarios;
+    state.theme = preferences?.theme || state.theme || "dark";
+    state.simulator = { ...state.simulator, ...(preferences?.simulator_defaults || preferences?.simulatorDefaults || {}) };
+    state.selectedStudentId = preferences?.selected_student_id || preferences?.selectedStudentId || state.selectedStudentId || state.students[0]?.id || null;
+    if (state.selectedStudentId && !state.students.some((student) => student.id === state.selectedStudentId)) {
+      state.selectedStudentId = state.students[0]?.id || null;
+    }
+    recalculateAll();
+  }
+
+  async function saveState() {
+    await saveAppPreferences({
+      selected_student_id: state.selectedStudentId,
+      theme: state.theme,
+      current_module: state.currentModule,
+      simulator_defaults: state.simulator,
+      saved_at: new Date().toISOString()
+    });
+  }
+
+  async function syncStateFromSupabase({ renderAdmin = false, silent = false } = {}) {
+    const previousSignature = getDataSignature();
+    state.isSyncing = true;
     try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (!saved) return;
-      state.students = Array.isArray(saved.students) ? saved.students.map(normalizeStudent) : [];
-      state.alertStatus = saved.alertStatus || {};
-      state.scenarios = Array.isArray(saved.scenarios) ? saved.scenarios : [];
-      state.selectedStudentId = saved.selectedStudentId || state.students[0]?.id || null;
+      await loadState();
+      updateAlertBadges();
+      state.syncError = null;
+      const changed = previousSignature !== getDataSignature();
+      if (renderAdmin && changed && !elements.adminApp.hidden) renderCurrentModule(false);
+      return true;
     } catch (error) {
-      console.warn("No se pudo recuperar el estado guardado.", error);
-      localStorage.removeItem(STORAGE_KEY);
+      state.syncError = error;
+      console.error("No se pudo sincronizar con Supabase.", error);
+      if (!silent) showToast("Conexión Supabase pendiente", supabaseErrorMessage(error), "error");
+      return false;
+    } finally {
+      state.isSyncing = false;
     }
   }
 
-  function saveState() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      students: state.students,
+  function getDataSignature() {
+    return JSON.stringify({
+      students: state.students.map((student) => [student.id, student.code, student.updatedAt, student.healthScore, student.risk]),
       alertStatus: state.alertStatus,
-      scenarios: state.scenarios,
-      selectedStudentId: state.selectedStudentId
+      scenarios: state.scenarios.map((scenario) => [scenario.id, scenario.createdAt]),
+      selectedStudentId: state.selectedStudentId,
+      theme: state.theme
+    });
+  }
+
+  function ensureSupabaseConfigured() {
+    if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY || SUPABASE_PUBLISHABLE_KEY.includes("...")) {
+      throw new Error("Falta pegar la Publishable Key completa de Supabase en app.js.");
+    }
+  }
+
+  async function supabaseRequest(path, options = {}) {
+    ensureSupabaseConfigured();
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+      method: options.method || "GET",
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+        "Content-Type": "application/json",
+        ...options.headers
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body)
+    });
+    const text = await response.text();
+    const payload = text ? safeJsonParse(text) : null;
+    if (!response.ok) {
+      const error = new Error(payload?.message || payload?.hint || text || "Supabase rechazó la solicitud.");
+      error.status = response.status;
+      error.code = payload?.code;
+      error.details = payload?.details;
+      throw error;
+    }
+    return payload;
+  }
+
+  async function fetchStudents() {
+    const rows = await supabaseRequest("app_students?select=*");
+    return Array.isArray(rows) ? rows.map(dbStudentToState) : [];
+  }
+
+  async function fetchAlertStatus() {
+    const rows = await supabaseRequest("app_alert_status?select=*");
+    return rows?.[0]?.alertStatus || {};
+  }
+
+  async function fetchScenarios() {
+    const rows = await supabaseRequest("app_scenarios?select=*");
+    return Array.isArray(rows) ? rows.map(dbScenarioToState) : [];
+  }
+
+  async function fetchAppPreferences() {
+    const rows = await supabaseRequest(`app_preferences?select=*&id=eq.${encodeURIComponent(APP_PREFERENCES_ID)}`);
+    if (rows?.[0]) return rows[0];
+    await saveAppPreferences({ id: APP_PREFERENCES_ID });
+    return { id: APP_PREFERENCES_ID, theme: state.theme };
+  }
+
+  async function saveAppPreferences(preferences = {}) {
+    const rows = await supabaseRequest("app_preferences?on_conflict=id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+      body: [{ id: APP_PREFERENCES_ID, ...preferences }]
+    });
+    return rows?.[0] || null;
+  }
+
+  async function insertStudentRecord(student, source = "manual") {
+    await supabaseRequest("students", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: [studentToDbRow(student, source)]
+    });
+    await insertJourneyEvents(student.id, student.journey || []);
+    return student;
+  }
+
+  async function updateStudentRecord(student) {
+    await supabaseRequest(`students?id=eq.${encodeURIComponent(student.id)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: studentToDbRow(student)
+    });
+    return student;
+  }
+
+  async function deleteStudentRecord(id) {
+    await supabaseRequest(`students?id=eq.${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Prefer: "return=minimal" }
+    });
+  }
+
+  async function insertJourneyEvents(studentId, events) {
+    const rows = events.map((event) => journeyEventToDbRow(studentId, event));
+    if (!rows.length) return;
+    await supabaseRequest("student_journey_events", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: rows
+    });
+  }
+
+  async function insertJourneyEventsForStudents(students) {
+    const rows = students.flatMap((student) => (student.journey || []).map((event) => journeyEventToDbRow(student.id, event)));
+    if (!rows.length) return;
+    await supabaseRequest("student_journey_events", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: rows
+    });
+  }
+
+  async function upsertAlertStatus(alertId, status) {
+    const parsed = parseAlertId(alertId);
+    if (!parsed) return;
+    const attendedAt = status === "Atendida" ? new Date().toISOString() : null;
+    state.alertStatus[alertId] = status;
+    await supabaseRequest("student_alert_statuses?on_conflict=student_id,alert_type", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: [{
+        student_id: parsed.studentId,
+        alert_type: parsed.alertType,
+        status,
+        attended_at: attendedAt
+      }]
+    });
+  }
+
+  async function insertScenarioRecord(scenario) {
+    await supabaseRequest("simulation_scenarios", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: [scenarioToDbRow(scenario)]
+    });
+  }
+
+  async function deleteScenarioRecord(id) {
+    await supabaseRequest(`simulation_scenarios?id=eq.${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Prefer: "return=minimal" }
+    });
+  }
+
+  function dbStudentToState(row) {
+    return {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      lastName: row.lastName ?? row.last_name,
+      career: row.career,
+      cycle: row.cycle,
+      modality: row.modality,
+      work: row.work ?? row.work_status,
+      satisfaction: row.satisfaction,
+      participation: row.participation,
+      need: row.need,
+      pain: row.pain,
+      channel: row.channel,
+      email: row.email,
+      phone: row.phone,
+      comments: row.comments,
+      healthScore: row.healthScore ?? row.health_score,
+      risk: row.risk,
+      createdAt: row.createdAt ?? row.created_at,
+      updatedAt: row.updatedAt ?? row.updated_at,
+      journey: normalizeJourneyEvents(row.journey)
+    };
+  }
+
+  function studentToDbRow(student, source = student.source || "manual") {
+    return {
+      id: student.id,
+      code: normalizeStudentCode(student.code),
+      name: student.name,
+      last_name: student.lastName,
+      career: student.career,
+      cycle: student.cycle,
+      modality: student.modality,
+      work_status: student.work,
+      satisfaction: Number(student.satisfaction) || 1,
+      participation: student.participation,
+      need: student.need,
+      pain: student.pain,
+      channel: student.channel,
+      email: student.email || "",
+      phone: student.phone || "",
+      comments: student.comments || "",
+      source,
+      created_at: student.createdAt,
+      updated_at: student.updatedAt
+    };
+  }
+
+  function normalizeJourneyEvents(events) {
+    if (!Array.isArray(events)) return [];
+    return events.map((event) => ({
+      id: event.id || createId(),
+      date: event.date || event.event_date || event.created_at || new Date().toISOString(),
+      type: event.type || event.event_type || "registro",
+      title: event.title || "Evento registrado",
+      description: event.description || ""
     }));
+  }
+
+  function journeyEventToDbRow(studentId, event) {
+    return {
+      id: event.id || createId(),
+      student_id: studentId,
+      event_date: event.date || new Date().toISOString(),
+      event_type: event.type || "registro",
+      title: event.title || "Evento registrado",
+      description: event.description || ""
+    };
+  }
+
+  function dbScenarioToState(row) {
+    const controls = row.controls || {
+      pension: row.pension,
+      tutoring: row.tutoring,
+      scholarships: row.scholarships,
+      campaign: row.campaign,
+      psychological: row.psychological
+    };
+    const projection = row.projection || {
+      baseRate: row.base_rate,
+      dropoutRate: row.dropout_rate,
+      recovered: row.recovered,
+      cost: row.cost,
+      roi: row.roi
+    };
+    return {
+      id: row.id,
+      createdAt: row.createdAt || row.created_at || new Date().toISOString(),
+      controls: {
+        pension: Number(controls.pension || 0),
+        tutoring: Number(controls.tutoring || 0),
+        scholarships: Number(controls.scholarships || 0),
+        campaign: controls.campaign || "Ninguna",
+        psychological: controls.psychological || "No"
+      },
+      projection: {
+        baseRate: Number(projection.baseRate ?? projection.base_rate ?? 0),
+        dropoutRate: Number(projection.dropoutRate ?? projection.dropout_rate ?? 0),
+        recovered: Number(projection.recovered || 0),
+        cost: Number(projection.cost || 0),
+        roi: Number(projection.roi || 0)
+      }
+    };
+  }
+
+  function scenarioToDbRow(scenario) {
+    return {
+      id: scenario.id,
+      created_at: scenario.createdAt,
+      pension: scenario.controls.pension,
+      tutoring: scenario.controls.tutoring,
+      scholarships: scenario.controls.scholarships,
+      campaign: scenario.controls.campaign,
+      psychological: scenario.controls.psychological,
+      base_rate: scenario.projection.baseRate,
+      dropout_rate: scenario.projection.dropoutRate,
+      recovered: scenario.projection.recovered,
+      cost: scenario.projection.cost,
+      roi: scenario.projection.roi
+    };
+  }
+
+  function parseAlertId(id) {
+    const alertType = ALERT_TYPES.find((type) => id.endsWith(`-${type}`));
+    if (!alertType) return null;
+    return {
+      alertType,
+      studentId: id.slice(0, -(alertType.length + 1))
+    };
+  }
+
+  function isDuplicateError(error) {
+    return error?.code === "23505" || String(error?.message || "").toLowerCase().includes("duplicate");
+  }
+
+  function supabaseErrorMessage(error) {
+    if (!SUPABASE_PUBLISHABLE_KEY || SUPABASE_PUBLISHABLE_KEY.includes("...")) {
+      return "Pega la Publishable Key completa en app.js.";
+    }
+    if (error?.status === 401 || error?.status === 403) {
+      return "Revisa permisos RLS o la Publishable Key.";
+    }
+    return error?.message || "Verifica la conexión y permisos de Supabase.";
+  }
+
+  function safeJsonParse(text) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
   }
 
   function normalizeStudent(student) {
@@ -199,9 +533,9 @@
       createdAt: student.createdAt || now,
       updatedAt: student.updatedAt || now,
       journey: Array.isArray(student.journey) && student.journey.length
-        ? student.journey
+        ? normalizeJourneyEvents(student.journey)
         : [{ id: createId(), date: now, type: "registro", title: "Registro en el sistema", description: "El estudiante fue incorporado a Student Success 360." }],
-      healthScore: Number(student.healthScore) || 0,
+      healthScore: Number.isFinite(Number(student.healthScore)) ? Number(student.healthScore) : 0,
       risk: student.risk || "Bajo"
     };
   }
@@ -245,7 +579,6 @@
       return { ...student, healthScore, risk };
     });
     if (!state.selectedStudentId && state.students.length) state.selectedStudentId = state.students[0].id;
-    saveState();
   }
 
   function calculateHealthScore(student) {
@@ -352,7 +685,7 @@
     return recommendations.slice(0, 5);
   }
 
-  function applyRoute() {
+  async function applyRoute() {
     let route = window.location.hash.replace(/^#/, "") || "welcome";
     if (!['welcome', 'student-form', 'admin-login', 'admin'].includes(route)) route = "welcome";
 
@@ -367,6 +700,7 @@
     document.body.classList.toggle("public-mode", !isAdmin);
 
     if (isAdmin) {
+      await syncStateFromSupabase({ silent: true });
       renderCurrentModule(false);
       return;
     }
@@ -546,7 +880,8 @@
     if (event.target.id === "publicStudentForm") registerPublicStudent(event.target);
   }
 
-  function registerPublicStudent(form) {
+  async function registerPublicStudent(form) {
+    await syncStateFromSupabase({ silent: true });
     const formData = new FormData(form);
     const code = normalizeStudentCode(formData.get("code"));
     const duplicate = state.students.find((student) => normalizeStudentCode(student.code) === code);
@@ -577,12 +912,31 @@
       updatedAt: now,
       journey: [{ id: createId(), date: now, type: "registro", title: "Formulario estudiantil completado", description: "El estudiante registró sus datos mediante el formulario público." }]
     });
-    state.students.push(student);
-    state.selectedStudentId = student.id;
-    recalculateAll();
-    updateAlertBadges();
-    state.publicSuccessStudent = student;
-    renderStudentPublicForm();
+    try {
+      await insertStudentRecord(student, "public_form");
+      state.students.push(student);
+      state.selectedStudentId = student.id;
+      clearStudentFilters();
+      recalculateAll();
+      await syncStateFromSupabase({ silent: true });
+      state.selectedStudentId = student.id;
+      updateAlertBadges();
+      state.publicSuccessStudent = state.students.find((item) => item.id === student.id) || student;
+      renderStudentPublicForm();
+      showToast("Registro guardado", "El estudiante ya fue agregado al panel y a los indicadores.", "success");
+    } catch (error) {
+      if (isDuplicateError(error)) {
+        showToast("Código ya registrado", "Este código universitario ya existe en Supabase.", "error");
+        form.querySelector('[name="code"]').focus();
+        return;
+      }
+      console.error(error);
+      showToast("No se pudo guardar", supabaseErrorMessage(error), "error");
+    }
+  }
+
+  function clearStudentFilters() {
+    state.studentFilters = { search: "", career: "", cycle: "", modality: "", risk: "", segment: "" };
   }
 
   function navigate(module, options = {}) {
@@ -1296,8 +1650,8 @@
           <div class="share-note" style="border-color:${isLocalFile ? "rgba(251,188,53,.3)" : "rgba(32,187,250,.25)"}">
             <span>${isLocalFile ? "△" : "✓"}</span>
             <span>${isLocalFile
-              ? "Esta aplicación está abierta como archivo local. Para que el enlace y el QR funcionen en otros celulares, publica estos archivos en un servidor web. En este equipo, el registro funciona normalmente."
-              : "El enlace está listo para compartir. Con localStorage, las respuestas se guardan en el navegador donde se completa el formulario; una sincronización entre dispositivos requiere un backend compartido."}</span>
+        ? "Esta aplicación está abierta como archivo local. Para usar el QR desde otros celulares, publica estos archivos en un servidor web. Los datos ya se guardan en Supabase."
+        : "El enlace está listo para compartir. Las respuestas se guardan en Supabase y quedan disponibles para el panel administrativo."}</span>
           </div>
           <div class="share-steps">
             <div class="share-step"><span>1</span><p>Copia el enlace o descarga el código QR.</p></div>
@@ -1320,8 +1674,8 @@
         <div class="card-body detail-grid">
           ${infoBlock("Presentación académica", "Abre el formulario desde este panel o escanea el QR en el mismo equipo para demostrar el registro automático.")}
           ${infoBlock("Publicación real", "Hospeda index.html, styles.css y app.js bajo una URL HTTPS antes de compartir el QR con otros dispositivos.")}
-          ${infoBlock("Persistencia actual", "Los registros se almacenan en localStorage y permanecen disponibles al recargar este navegador.")}
-          ${infoBlock("Sincronización institucional", "Para centralizar respuestas de múltiples celulares se debe conectar posteriormente una API o base de datos compartida.")}
+          ${infoBlock("Persistencia actual", "Los registros se almacenan en Supabase y permanecen disponibles al recargar o abrir el panel desde otro equipo.")}
+          ${infoBlock("Sincronización institucional", "Las respuestas de múltiples dispositivos se centralizan en la base de datos del proyecto Supabase.")}
         </div>
       </section>
     `;
@@ -1499,7 +1853,7 @@
     }
   }
 
-  function handleMainChange(event) {
+  async function handleMainChange(event) {
     const target = event.target;
     const studentFilterMap = {
       careerFilter: "career",
@@ -1521,7 +1875,7 @@
       renderAlerts();
     } else if (["profileStudentSelect", "empathyStudentSelect", "journeyStudentSelect"].includes(target.id)) {
       state.selectedStudentId = target.value;
-      saveState();
+      await saveState().catch((error) => showToast("No se pudo guardar la selección", supabaseErrorMessage(error), "error"));
       renderCurrentModule(false);
     } else if (target.id === "importFile" && target.files[0]) {
       processImportFile(target.files[0]);
@@ -1580,12 +1934,12 @@
     window.setTimeout(() => document.getElementById("studentCode").focus(), 120);
   }
 
-  function handleStudentSubmit(event) {
+  async function handleStudentSubmit(event) {
     event.preventDefault();
     const formData = new FormData(elements.studentForm);
     const id = formData.get("id");
-    const code = String(formData.get("code")).trim();
-    const duplicate = state.students.find((student) => student.code.toLowerCase() === code.toLowerCase() && student.id !== id);
+    const code = normalizeStudentCode(formData.get("code"));
+    const duplicate = state.students.find((student) => normalizeStudentCode(student.code) === code && student.id !== id);
     if (duplicate) {
       showToast("Código duplicado", "Ya existe un estudiante con ese código.", "error");
       return;
@@ -1614,24 +1968,48 @@
       updatedAt: now,
       journey: existing?.journey || undefined
     });
-    if (existing) {
-      student.journey.unshift({
-        id: createId(),
-        date: now,
-        type: "actualizacion",
-        title: "Perfil actualizado",
-        description: "Se actualizaron datos del estudiante y se recalcularon sus indicadores."
-      });
-      state.students = state.students.map((item) => item.id === id ? student : item);
-    } else {
-      state.students.push(student);
-      state.selectedStudentId = student.id;
+    try {
+      if (existing) {
+        const journeyEvent = {
+          id: createId(),
+          date: now,
+          type: "actualizacion",
+          title: "Perfil actualizado",
+          description: "Se actualizaron datos del estudiante y se recalcularon sus indicadores."
+        };
+        await updateStudentRecord(student);
+        await insertJourneyEvents(student.id, [journeyEvent]);
+        student.journey.unshift(journeyEvent);
+        state.students = state.students.map((item) => item.id === id ? student : item);
+      } else {
+        student.journey = [{
+          id: createId(),
+          date: now,
+          type: "registro",
+          title: "Registro en el sistema",
+          description: "El estudiante fue incorporado a Student Success 360."
+        }];
+        await insertStudentRecord(student, "manual");
+        state.students.push(student);
+        state.selectedStudentId = student.id;
+        clearStudentFilters();
+      }
+      recalculateAll();
+      await saveState();
+      await syncStateFromSupabase({ silent: true });
+      if (!existing) state.selectedStudentId = student.id;
+      updateAlertBadges();
+      closeModal("studentModal");
+      renderCurrentModule(false);
+      showToast(existing ? "Estudiante actualizado" : "Estudiante agregado", `${fullName(student)} ya forma parte del análisis.`, "success");
+    } catch (error) {
+      if (isDuplicateError(error)) {
+        showToast("Código duplicado", "Ya existe un estudiante con ese código en Supabase.", "error");
+        return;
+      }
+      console.error(error);
+      showToast("No se pudo guardar", supabaseErrorMessage(error), "error");
     }
-    recalculateAll();
-    updateAlertBadges();
-    closeModal("studentModal");
-    renderCurrentModule(false);
-    showToast(existing ? "Estudiante actualizado" : "Estudiante agregado", `${fullName(student)} ya forma parte del análisis.`, "success");
   }
 
   function requestDeleteStudent(id) {
@@ -1649,14 +2027,22 @@
     });
   }
 
-  function deleteStudent(id) {
-    state.students = state.students.filter((student) => student.id !== id);
-    if (state.selectedStudentId === id) state.selectedStudentId = state.students[0]?.id || null;
-    recalculateAll();
-    updateAlertBadges();
-    closeModal("detailModal");
-    renderCurrentModule(false);
-    showToast("Estudiante eliminado", "El registro fue retirado de la plataforma.", "success");
+  async function deleteStudent(id) {
+    try {
+      await deleteStudentRecord(id);
+      state.students = state.students.filter((student) => student.id !== id);
+      if (state.selectedStudentId === id) state.selectedStudentId = state.students[0]?.id || null;
+      recalculateAll();
+      await saveState();
+      await syncStateFromSupabase({ silent: true });
+      updateAlertBadges();
+      closeModal("detailModal");
+      renderCurrentModule(false);
+      showToast("Estudiante eliminado", "El registro fue retirado de la plataforma.", "success");
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo eliminar", supabaseErrorMessage(error), "error");
+    }
   }
 
   function showActionPlan(id) {
@@ -1676,34 +2062,51 @@
         </div>
       `,
       footer: `<button class="secondary-button" id="cancelDetailAction">Cerrar</button><button class="primary-button" id="confirmDetailAction">Registrar plan en journey</button>`,
-      onConfirm: () => {
-        addJourneyEvent(student, "plan", "Plan de acción generado", `${recommendations.length} acciones personalizadas fueron definidas para seguimiento.`);
-        closeModal("detailModal");
-        if (state.currentModule === "profile") renderProfile();
-        showToast("Plan registrado", "El plan de acción fue agregado al journey.", "success");
+      onConfirm: async () => {
+        try {
+          await addJourneyEvent(student, "plan", "Plan de acción generado", `${recommendations.length} acciones personalizadas fueron definidas para seguimiento.`);
+          await syncStateFromSupabase({ silent: true });
+          closeModal("detailModal");
+          if (state.currentModule === "profile") renderProfile();
+          showToast("Plan registrado", "El plan de acción fue agregado al journey.", "success");
+        } catch (error) {
+          console.error(error);
+          showToast("No se pudo registrar el plan", supabaseErrorMessage(error), "error");
+        }
       }
     });
   }
 
-  function contactStudent(id) {
+  async function contactStudent(id) {
     const student = state.students.find((item) => item.id === id);
     if (!student) return;
-    addJourneyEvent(student, "contacto", "Contacto de retención registrado", `Se simuló un contacto por ${student.channel || "canal preferido"}.`);
-    recalculateAll();
-    renderRisk();
-    showToast("Contacto registrado", `La interacción con ${fullName(student)} fue añadida al journey.`, "success");
+    try {
+      await addJourneyEvent(student, "contacto", "Contacto de retención registrado", `Se simuló un contacto por ${student.channel || "canal preferido"}.`);
+      await syncStateFromSupabase({ silent: true });
+      recalculateAll();
+      renderRisk();
+      showToast("Contacto registrado", `La interacción con ${fullName(student)} fue añadida al journey.`, "success");
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo registrar el contacto", supabaseErrorMessage(error), "error");
+    }
   }
 
-  function changeAlertStatus(id, status) {
-    state.alertStatus[id] = status;
+  async function changeAlertStatus(id, status) {
     const alert = getAllAlerts().find((item) => item.id === id);
-    if (alert) {
-      addJourneyEvent(alert.student, "alerta", `Alerta ${status.toLowerCase()}`, alert.reason);
+    try {
+      await upsertAlertStatus(id, status);
+      if (alert) {
+        await addJourneyEvent(alert.student, "alerta", `Alerta ${status.toLowerCase()}`, alert.reason);
+      }
+      await syncStateFromSupabase({ silent: true });
+      updateAlertBadges();
+      renderCurrentModule(false);
+      showToast(status === "Atendida" ? "Alerta atendida" : "Alerta reabierta", "El estado se actualizó correctamente.", "success");
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo actualizar la alerta", supabaseErrorMessage(error), "error");
     }
-    saveState();
-    updateAlertBadges();
-    renderCurrentModule(false);
-    showToast(status === "Atendida" ? "Alerta atendida" : "Alerta reabierta", "El estado se actualizó correctamente.", "success");
   }
 
   function showInteractionModal(id) {
@@ -1717,22 +2120,29 @@
         <label class="field"><span>Detalle</span><textarea id="interactionDetail" rows="4" placeholder="Describe brevemente el resultado de la interacción"></textarea></label>
       `,
       footer: `<button class="secondary-button" id="cancelDetailAction">Cancelar</button><button class="primary-button" id="confirmDetailAction">Guardar interacción</button>`,
-      onConfirm: () => {
+      onConfirm: async () => {
         const type = document.getElementById("interactionType").value;
         const detail = document.getElementById("interactionDetail").value.trim() || "Interacción registrada sin comentarios adicionales.";
-        addJourneyEvent(student, "interaccion", type, detail);
-        saveState();
-        closeModal("detailModal");
-        renderJourney();
-        showToast("Interacción registrada", "El journey fue actualizado.", "success");
+        try {
+          await addJourneyEvent(student, "interaccion", type, detail);
+          await syncStateFromSupabase({ silent: true });
+          closeModal("detailModal");
+          renderJourney();
+          showToast("Interacción registrada", "El journey fue actualizado.", "success");
+        } catch (error) {
+          console.error(error);
+          showToast("No se pudo guardar la interacción", supabaseErrorMessage(error), "error");
+        }
       }
     });
   }
 
-  function addJourneyEvent(student, type, title, description) {
-    student.journey.unshift({ id: createId(), date: new Date().toISOString(), type, title, description });
+  async function addJourneyEvent(student, type, title, description) {
+    const journeyEvent = { id: createId(), date: new Date().toISOString(), type, title, description };
+    student.journey.unshift(journeyEvent);
     student.updatedAt = new Date().toISOString();
-    saveState();
+    await insertJourneyEvents(student.id, [journeyEvent]);
+    return journeyEvent;
   }
 
   async function processImportFile(file) {
@@ -1818,44 +2228,58 @@
     return partialMatch?.header || null;
   }
 
-  function confirmImport() {
+  async function confirmImport() {
     if (!state.importPreview) return;
     const valid = state.importPreview.rows.filter((row) => !row.errors.length).map((row) => row.student);
     if (!valid.length) {
       showToast("Sin registros válidos", "Corrige los errores del archivo antes de importar.", "error");
       return;
     }
+    const now = new Date().toISOString();
     valid.forEach((student) => {
       student.journey = [{
         id: createId(),
-        date: new Date().toISOString(),
+        date: now,
         type: "registro",
         title: "Importación al sistema",
         description: `Registro importado desde ${state.importPreview.fileName}.`
       }];
-      state.students.push(student);
     });
-    state.selectedStudentId ||= valid[0].id;
-    const imported = valid.length;
-    const rejected = state.importPreview.rows.length - valid.length;
-    state.importPreview = null;
-    recalculateAll();
-    updateAlertBadges();
-    renderImport();
-    showDetailModal({
-      eyebrow: "Importación completada",
-      title: "Datos procesados correctamente",
-      body: `
-        <div class="import-summary">
-          <div class="summary-box"><strong style="color:${COLORS.blue}">${imported}</strong><span>Importados</span></div>
-          <div class="summary-box"><strong style="color:${COLORS.magenta}">${rejected}</strong><span>Omitidos</span></div>
-          <div class="summary-box"><strong style="color:${COLORS.gold}">${state.students.length}</strong><span>Total en la plataforma</span></div>
-        </div>
-        <p style="color:var(--muted);font-size:10px;line-height:1.6">Health Score, riesgo, alertas, segmentos e insights ya fueron recalculados.</p>
-      `,
-      footer: `<button class="primary-button" id="confirmDetailAction">Ir al dashboard</button>`,
-      onConfirm: () => { closeModal("detailModal"); navigate("dashboard"); }
-    });
+    try {
+      await supabaseRequest("students", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: valid.map((student) => studentToDbRow(student, "import"))
+      });
+      await insertJourneyEventsForStudents(valid);
+      state.students.push(...valid);
+      state.selectedStudentId ||= valid[0].id;
+      const imported = valid.length;
+      const rejected = state.importPreview.rows.length - valid.length;
+      state.importPreview = null;
+      recalculateAll();
+      await saveState();
+      await syncStateFromSupabase({ silent: true });
+      updateAlertBadges();
+      renderImport();
+      showDetailModal({
+        eyebrow: "Importación completada",
+        title: "Datos procesados correctamente",
+        body: `
+          <div class="import-summary">
+            <div class="summary-box"><strong style="color:${COLORS.blue}">${imported}</strong><span>Importados</span></div>
+            <div class="summary-box"><strong style="color:${COLORS.magenta}">${rejected}</strong><span>Omitidos</span></div>
+            <div class="summary-box"><strong style="color:${COLORS.gold}">${state.students.length}</strong><span>Total en la plataforma</span></div>
+          </div>
+          <p style="color:var(--muted);font-size:10px;line-height:1.6">Health Score, riesgo, alertas, segmentos e insights ya fueron recalculados.</p>
+        `,
+        footer: `<button class="primary-button" id="confirmDetailAction">Ir al dashboard</button>`,
+        onConfirm: () => { closeModal("detailModal"); navigate("dashboard"); }
+      });
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo importar", isDuplicateError(error) ? "Supabase detectó códigos duplicados." : supabaseErrorMessage(error), "error");
+    }
   }
 
   function downloadTemplate() {
@@ -1971,24 +2395,36 @@
     createSimulatorChart(projection);
   }
 
-  function saveScenario() {
+  async function saveScenario() {
     const scenario = {
       id: createId(),
       createdAt: new Date().toISOString(),
       controls: { ...state.simulator },
       projection: calculateProjection()
     };
-    state.scenarios.push(scenario);
-    saveState();
-    renderSimulator();
-    showToast("Escenario guardado", "Ya puedes compararlo en la tabla inferior.", "success");
+    try {
+      await insertScenarioRecord(scenario);
+      state.scenarios.push(scenario);
+      await syncStateFromSupabase({ silent: true });
+      renderSimulator();
+      showToast("Escenario guardado", "Ya puedes compararlo en la tabla inferior.", "success");
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo guardar el escenario", supabaseErrorMessage(error), "error");
+    }
   }
 
-  function deleteScenario(id) {
-    state.scenarios = state.scenarios.filter((scenario) => scenario.id !== id);
-    saveState();
-    renderSimulator();
-    showToast("Escenario eliminado", "La comparación fue retirada.", "success");
+  async function deleteScenario(id) {
+    try {
+      await deleteScenarioRecord(id);
+      state.scenarios = state.scenarios.filter((scenario) => scenario.id !== id);
+      await syncStateFromSupabase({ silent: true });
+      renderSimulator();
+      showToast("Escenario eliminado", "La comparación fue retirada.", "success");
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo eliminar el escenario", supabaseErrorMessage(error), "error");
+    }
   }
 
   function getFilteredStudents() {
@@ -2390,8 +2826,9 @@
 
   function toggleTheme() {
     const theme = document.body.classList.contains("light-theme") ? "dark" : "light";
+    state.theme = theme;
     applyTheme(theme);
-    localStorage.setItem(THEME_KEY, theme);
+    saveState().catch((error) => showToast("No se pudo guardar el tema", supabaseErrorMessage(error), "error"));
     if (!elements.adminApp.hidden) renderCurrentModule(false);
   }
 
