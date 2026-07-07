@@ -1165,6 +1165,7 @@
         <td>
           <div class="table-actions">
             <button class="mini-button primary" data-action="view-profile" data-id="${student.id}" data-tooltip="Ver Perfil 360°">360°</button>
+            <button class="mini-button primary" data-action="send-message" data-id="${student.id}">✉ Contactar</button>
             <button class="mini-button" data-action="edit-student" data-id="${student.id}" data-tooltip="Editar">✎</button>
             <button class="mini-button mini-button--danger" data-action="delete-student" data-id="${student.id}">Eliminar</button>
           </div>
@@ -1192,7 +1193,10 @@
           <span class="kpi-label">Estudiante seleccionado</span>
           ${renderStudentSelector("profileStudentSelect", student.id)}
         </div>
-        <button class="primary-button" data-action="action-plan" data-id="${student.id}">✦ Generar Plan de Acción</button>
+        <div class="toolbar-group">
+          <button class="secondary-button" data-action="send-message" data-id="${student.id}">✉ Contactar</button>
+          <button class="primary-button" data-action="action-plan" data-id="${student.id}">✦ Generar Plan de Acción</button>
+        </div>
       </section>
       <section class="card profile-hero">
         <div class="profile-identity">
@@ -1346,7 +1350,7 @@
                     <td>${renderRiskBadge(student.risk)}</td>
                     <td>${renderScoreCell(student.healthScore)}</td>
                     <td>${escapeHtml(interventionForRisk(student.risk))}</td>
-                    <td><button class="mini-button primary" data-action="contact-student" data-id="${student.id}">Contactar</button></td>
+                    <td><button class="mini-button primary" data-action="send-message" data-id="${student.id}">✉ Contactar</button></td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -1408,7 +1412,12 @@
                   <td>${escapeHtml(alert.reason)}</td>
                   <td><span class="badge ${alert.status === "Atendida" ? "badge-low" : "badge-attention"}">${alert.status}</span></td>
                   <td>${escapeHtml(alert.action)}</td>
-                  <td>${alert.status === "Pendiente" ? `<button class="mini-button primary" data-action="attend-alert" data-id="${alert.id}">Atender</button>` : `<button class="mini-button" data-action="reopen-alert" data-id="${alert.id}">Reabrir</button>`}</td>
+                  <td>
+                    <div class="table-actions">
+                      <button class="mini-button primary" data-action="send-message" data-id="${alert.student.id}">✉</button>
+                      ${alert.status === "Pendiente" ? `<button class="mini-button primary" data-action="attend-alert" data-id="${alert.id}">Atender</button>` : `<button class="mini-button" data-action="reopen-alert" data-id="${alert.id}">Reabrir</button>`}
+                    </div>
+                  </td>
                 </tr>
               `).join("") || `<tr><td colspan="7">${renderMiniEmpty("No hay alertas para estos filtros")}</td></tr>`}
             </tbody>
@@ -1817,7 +1826,8 @@
       "export-executive": exportExecutiveReport,
       "profile-tab": () => { state.profileTab = tab; renderProfile(); },
       "action-plan": () => showActionPlan(id),
-      "contact-student": () => contactStudent(id),
+      "send-message": () => showPersonalizedMessageModal(id),
+      "contact-student": () => showPersonalizedMessageModal(id),
       "attend-alert": () => changeAlertStatus(id, "Atendida"),
       "reopen-alert": () => changeAlertStatus(id, "Pendiente"),
       "export-alerts": () => exportAlerts(true),
@@ -2093,6 +2103,252 @@
       showToast("No se pudo registrar el contacto", supabaseErrorMessage(error), "error");
     }
   }
+
+  function showPersonalizedMessageModal(id) {
+    const student = state.students.find((item) => item.id === id);
+    if (!student) return;
+    const whatsappMessage = generatePersonalizedMessage(student, "whatsapp");
+    const emailSubject = generateEmailSubject(student);
+    const emailMessage = generatePersonalizedMessage(student, "email");
+    const hasPhone = Boolean(normalizePhoneForWhatsApp(student.phone));
+    const hasEmail = Boolean(String(student.email || "").trim());
+
+    showDetailModal({
+      eyebrow: "Mensajería personalizada",
+      title: `Contactar a ${fullName(student)}`,
+      body: `
+        <div class="message-modal" data-student-id="${escapeAttr(student.id)}">
+          <div class="message-tabs" role="tablist">
+            <button class="message-tab-button active" type="button" data-message-tab="whatsapp" onclick="window.switchMsgTab('whatsapp')">WhatsApp</button>
+            <button class="message-tab-button" type="button" data-message-tab="email" onclick="window.switchMsgTab('email')">Correo</button>
+          </div>
+
+          <section class="message-panel active" id="messagePanelWhatsapp">
+            ${hasPhone ? "" : `<div class="message-warning">Sin número registrado</div>`}
+            <label class="field">
+              <span>Mensaje WhatsApp</span>
+              <textarea id="whatsappMessageText" rows="9">${escapeHtml(whatsappMessage)}</textarea>
+            </label>
+            <div class="button-row message-actions">
+              <button class="secondary-button" type="button" onclick="window.copyMessage('whatsapp')">Copiar mensaje</button>
+              <button class="primary-button" type="button" id="openWhatsAppMessage" ${hasPhone ? "" : "disabled"}>Abrir en WhatsApp</button>
+            </div>
+          </section>
+
+          <section class="message-panel" id="messagePanelEmail">
+            ${hasEmail ? "" : `<div class="message-warning">Sin correo registrado</div>`}
+            <label class="field">
+              <span>Para:</span>
+              <input id="emailMessageTo" value="${escapeAttr(student.email || "")}" readonly>
+            </label>
+            <label class="field">
+              <span>Asunto:</span>
+              <input id="emailMessageSubject" value="${escapeAttr(emailSubject)}">
+            </label>
+            <label class="field">
+              <span>Cuerpo del correo</span>
+              <textarea id="emailMessageText" rows="10">${escapeHtml(emailMessage)}</textarea>
+            </label>
+            <div class="button-row message-actions">
+              <button class="secondary-button" type="button" onclick="window.copyMessage('email')">Copiar mensaje</button>
+              <button class="primary-button" type="button" id="openEmailMessage" ${hasEmail ? "" : "disabled"}>Abrir en correo</button>
+            </div>
+          </section>
+        </div>
+      `,
+      footer: `<button class="secondary-button" id="cancelDetailAction">Cancelar</button><button class="primary-button" id="confirmDetailAction">Registrar contacto en journey</button>`,
+      onConfirm: async () => registerPersonalizedContact(student)
+    });
+
+    document.getElementById("openWhatsAppMessage")?.addEventListener("click", () => openGeneratedMessage("whatsapp", student));
+    document.getElementById("openEmailMessage")?.addEventListener("click", () => openGeneratedMessage("email", student));
+  }
+
+  function generatePersonalizedMessage(student, channel) {
+    const firstName = student.name || "estudiante";
+    const name = fullName(student);
+    const satisfaction = satisfactionText(student.satisfaction);
+    const tone = messageTone(student);
+    const need = student.need || "acompañamiento";
+    const pain = student.pain || "las dificultades que estás viviendo";
+    const action = suggestedActionForNeed(need);
+    const isWorker = student.work && student.work !== "No trabaja";
+    const isFirstCycles = ["I", "II", "III"].includes(student.cycle);
+    const lowParticipation = student.participation === "Baja";
+    const hasComments = String(student.comments || "").trim().length > 0;
+
+    if (channel === "email") {
+      return [
+        `Hola ${name},`,
+        `${tone.email} Hemos revisado tu experiencia como estudiante de ${student.career}, ciclo ${student.cycle}, en modalidad ${student.modality}, y queremos darte un seguimiento personalizado por tu canal preferido: ${student.channel}.`,
+        `Tu nivel de satisfacción registrado es ${satisfaction}. También identificamos como necesidad principal: "${need}", y como dificultad principal: "${pain}". ${isWorker ? "Entendemos además que combinar trabajo y estudios puede hacer más exigente tu avance académico. " : ""}${isFirstCycles ? "Sabemos que los primeros ciclos suelen ser especialmente desafiantes, y queremos que sepas que no estás solo/a. " : ""}${lowParticipation ? "También notamos una menor participación, por lo que podemos ayudarte a recuperar ritmo y confianza. " : ""}${hasComments ? "Tomamos en cuenta lo que expresaste en tus comentarios para orientar mejor este acompañamiento. " : ""}`,
+        action.email,
+        "Quedamos atentos para coordinar contigo el canal y horario que te resulte más conveniente.",
+        "Atentamente,\nUPN - Coordinación de Experiencia Estudiantil"
+      ].join("\n\n");
+    }
+
+    return [
+      `Hola *${firstName}* ${tone.whatsapp}`,
+      `Vimos tu experiencia en *${student.career}*, ciclo *${student.cycle}*, modalidad *${student.modality}*. Tu satisfacción figura como *${satisfaction}* y tu canal preferido es *${student.channel}*. También registraste como necesidad principal: *${need}*, y como dificultad: *${pain}*.`,
+      `${isWorker ? "Sabemos que combinar trabajo y estudio puede ser retador. " : ""}${isFirstCycles ? "Los primeros ciclos suelen ser los más desafiantes, pero no estás solo/a. " : ""}${lowParticipation ? "También notamos menor participación y queremos ayudarte a retomar el ritmo. " : ""}${hasComments ? "Además, tomamos en cuenta lo que compartiste en tus comentarios. " : ""}`.trim(),
+      action.whatsapp,
+      `_UPN - Coordinación de Experiencia Estudiantil_`
+    ].filter(Boolean).join("\n\n");
+  }
+
+  function generateEmailSubject(student) {
+    if (student.risk === "Alto" || student.healthScore < 50) return `Queremos acompañarte este ciclo, ${student.name || "estudiante"}`;
+    if (student.risk === "Medio") return "Seguimiento personalizado de tu experiencia en UPN";
+    return `¡Gracias por tu compromiso con UPN, ${student.name || "estudiante"}!`;
+  }
+
+  function messageTone(student) {
+    if (student.risk === "Alto" || student.healthScore < 50) {
+      return {
+        whatsapp: "👋 Hemos notado tu situación y queremos acompañarte con apoyo oportuno.",
+        email: "Hemos notado señales importantes en tu situación actual y queremos acompañarte con empatía y apoyo oportuno."
+      };
+    }
+    if (student.risk === "Medio") {
+      return {
+        whatsapp: "👋 Queremos hacerte un seguimiento cercano y preventivo para que sigas avanzando con confianza.",
+        email: "Queremos realizar un seguimiento cercano y preventivo para ayudarte a sostener tu avance académico."
+      };
+    }
+    return {
+      whatsapp: "🌟 Queremos reconocer tu compromiso y motivarte a seguir avanzando.",
+      email: "Queremos reconocer tu compromiso y motivarte a seguir fortaleciendo tu experiencia universitaria."
+    };
+  }
+
+  function satisfactionText(value) {
+    const score = Number(value) || 1;
+    if (score <= 3) return "muy baja";
+    if (score <= 5) return "baja";
+    if (score <= 7) return "regular";
+    return "buena";
+  }
+
+  function suggestedActionForNeed(need) {
+    const normalized = stripAccents(String(need || "").toLowerCase());
+    if (normalized.includes("apoyo academico") || normalized.includes("tutoria")) {
+      return {
+        whatsapp: "Te invitamos a coordinar una *tutoría personalizada* para revisar tu avance y definir próximos pasos.",
+        email: "Te invitamos a coordinar una tutoría personalizada para revisar tu avance, resolver dudas y definir próximos pasos concretos."
+      };
+    }
+    if (normalized.includes("apoyo economico") || normalized.includes("beca") || normalized.includes("pension")) {
+      return {
+        whatsapp: "Podemos orientarte sobre *opciones de financiamiento y becas* disponibles.",
+        email: "Podemos orientarte sobre opciones de financiamiento y becas disponibles para evaluar alternativas de apoyo."
+      };
+    }
+    if (normalized.includes("apoyo psicologico") || normalized.includes("emocional") || normalized.includes("estres")) {
+      return {
+        whatsapp: "Podemos conectarte con *bienestar estudiantil* de forma confidencial.",
+        email: "Podemos conectarte con bienestar estudiantil de forma confidencial para brindarte acompañamiento emocional."
+      };
+    }
+    if (normalized.includes("plataforma") || normalized.includes("digital") || normalized.includes("virtual")) {
+      return {
+        whatsapp: "Podemos ayudarte con *soporte técnico* para revisar cualquier dificultad digital o de plataforma.",
+        email: "Podemos ayudarte con soporte técnico para revisar cualquier dificultad relacionada con plataformas digitales o servicios virtuales."
+      };
+    }
+    if (normalized.includes("horarios") || normalized.includes("flexibilidad")) {
+      return {
+        whatsapp: "Podemos informarte sobre *modalidades flexibles* y alternativas de organización académica.",
+        email: "Podemos informarte sobre modalidades flexibles y alternativas de organización académica que se ajusten mejor a tu situación."
+      };
+    }
+    return {
+      whatsapp: "Te proponemos coordinar una *reunión con tu coordinador* para revisar tu caso y definir una ruta de apoyo.",
+      email: "Te proponemos coordinar una reunión con tu coordinador para revisar tu caso y definir una ruta de apoyo personalizada."
+    };
+  }
+
+  function switchMsgTab(channel) {
+    document.querySelectorAll(".message-tab-button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.messageTab === channel);
+    });
+    document.getElementById("messagePanelWhatsapp")?.classList.toggle("active", channel === "whatsapp");
+    document.getElementById("messagePanelEmail")?.classList.toggle("active", channel === "email");
+  }
+
+  async function copyMessage(channel) {
+    const text = channel === "email"
+      ? document.getElementById("emailMessageText")?.value
+      : document.getElementById("whatsappMessageText")?.value;
+    await copyTextToClipboard(text || "");
+    showToast("Mensaje copiado", "El mensaje personalizado está listo para pegar.", "success");
+  }
+
+  function openGeneratedMessage(channel, student) {
+    if (channel === "email") {
+      const email = String(student.email || "").trim();
+      if (!email) {
+        showToast("Sin correo registrado", "Agrega un correo para abrir el cliente de email.", "warning");
+        return;
+      }
+      const subject = document.getElementById("emailMessageSubject")?.value || generateEmailSubject(student);
+      const body = document.getElementById("emailMessageText")?.value || generatePersonalizedMessage(student, "email");
+      window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      return;
+    }
+
+    const phone = normalizePhoneForWhatsApp(student.phone);
+    if (!phone) {
+      showToast("Sin número registrado", "Agrega un teléfono para abrir WhatsApp.", "warning");
+      return;
+    }
+    const message = document.getElementById("whatsappMessageText")?.value || generatePersonalizedMessage(student, "whatsapp");
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  }
+
+  async function registerPersonalizedContact(student) {
+    const activeChannel = document.querySelector(".message-tab-button.active")?.dataset.messageTab === "email" ? "correo" : "WhatsApp";
+    try {
+      await addJourneyEvent(
+        student,
+        "contacto",
+        "Mensaje personalizado enviado",
+        `Se generó y envió mensaje por ${activeChannel} basado en su perfil y respuestas de encuesta.`
+      );
+      await syncStateFromSupabase({ silent: true });
+      closeModal("detailModal");
+      renderCurrentModule(false);
+      showToast("Contacto registrado", `El mensaje por ${activeChannel} fue agregado al journey.`, "success");
+    } catch (error) {
+      console.error(error);
+      showToast("No se pudo registrar el contacto", supabaseErrorMessage(error), "error");
+    }
+  }
+
+  function normalizePhoneForWhatsApp(phone) {
+    const digits = String(phone || "").replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.startsWith("51") && digits.length >= 11) return digits;
+    return `51${digits}`;
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      const helper = document.createElement("textarea");
+      helper.value = text;
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.appendChild(helper);
+      helper.select();
+      document.execCommand("copy");
+      helper.remove();
+    }
+  }
+
+  window.switchMsgTab = switchMsgTab;
+  window.copyMessage = copyMessage;
 
   async function changeAlertStatus(id, status) {
     const alert = getAllAlerts().find((item) => item.id === id);
